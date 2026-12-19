@@ -55,10 +55,9 @@ def process_one(user_id, context_id):
 
 def scan():
     with auth._connect() as db:
-        principals = db.execute(
-            "SELECT DISTINCT user_id,context_id FROM principals"
-        ).fetchall()
-    for user_id, context_id in principals:
+        principals = db.find("principals")
+    for principal in principals:
+        user_id, context_id = principal["user_id"], principal["context_id"]
         try:
             process_one(user_id, context_id)
         except (HTTPException, ValueError, KeyError, TypeError) as exc:
@@ -69,7 +68,7 @@ async def worker():
     while True:
         try:
             await asyncio.to_thread(scan)
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, HTTPException) as exc:
             log.warning("Queue polling failed (%s)", type(exc).__name__)
         await asyncio.sleep(1)
 

@@ -126,33 +126,8 @@ def _surreal(key, url, write=None):
             {projection}
             COMMIT TRANSACTION;
         """
+    results = surreal_query(url, sql, write=bool(write))
     try:
-        response = httpx.post(
-            url.rstrip("/") + "/sql",
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "text/plain",
-                "surreal-ns": os.getenv("SURREALDB_NS", "memory"),
-                "surreal-db": os.getenv("SURREALDB_DB", "memory"),
-            },
-            auth=(os.environ["SURREALDB_USER"], os.environ["SURREALDB_PASS"]),
-            content=sql,
-            timeout=30,
-            trust_env=False,
-        )
-        response.raise_for_status()
-        results = response.json()
-        if not results:
-            _unavailable()
-        failures = [r for r in results if r["status"] != "OK"]
-        if failures:
-            if write and any(
-                r.get("kind") in {"AlreadyExists", "Conflict"}
-                or (r.get("kind") == "Thrown" and "stale_partition" in r["result"])
-                for r in failures
-            ):
-                _conflict()
-            _unavailable()
         if write:
             return
         result = results[0]
@@ -184,3 +159,36 @@ def partition(user_id, context_id):
         rows = state.get("rows", [])
         changed = url and _encode(rows) != graph_before
         backend(key, address, (revision, after, rows if changed else None))
+
+
+def surreal_query(url, sql, write=False):
+    try:
+        response = httpx.post(
+            url.rstrip("/") + "/sql",
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "text/plain",
+                "surreal-ns": os.getenv("SURREALDB_NS", "memory"),
+                "surreal-db": os.getenv("SURREALDB_DB", "memory"),
+            },
+            auth=(os.environ["SURREALDB_USER"], os.environ["SURREALDB_PASS"]),
+            content=sql,
+            timeout=30,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        results = response.json()
+        if not results:
+            _unavailable()
+        failures = [r for r in results if r["status"] != "OK"]
+        if failures:
+            if write and any(
+                r.get("kind") in {"AlreadyExists", "Conflict"}
+                or (r.get("kind") == "Thrown" and "stale_partition" in r["result"])
+                for r in failures
+            ):
+                _conflict()
+            _unavailable()
+        return results
+    except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
+        _unavailable()

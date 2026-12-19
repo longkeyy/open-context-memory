@@ -43,7 +43,7 @@ SURREAL_MEMORY_API_KEY="$(docker compose exec -T memory python auth.py create al
 export SURREAL_MEMORY_API_KEY
 ```
 
-首次签发仅显示一次明文，请保存到密钥管理器。命令替换将其放入当前 shell。第二个用户可在独立终端把 alice 换成 bob。Context 可自定义，建议使用字母、数字、下划线或短横线。同一用户和 Context 的不同键名共享一个分区。更换任一维度得到独立分区。重用完全相同的用户名、Context 和键名会报冲突。管理员仅管理本分区。签发普通客户端时在 create 命令最后加 --role writer 或 --role reader。writer 可写入、上传和聊天，删除、替换、遗忘和维护需要 admin。reader 可搜索及读取原文。三档均可签发自身权限以内的新键。撤销单个键不会撤销它此前签发的其他键。
+首次签发仅显示一次明文，请保存到密钥管理器。命令替换将其放入当前 shell。第二个用户可在独立终端把 alice 换成 bob。Context 可自定义，建议使用字母、数字、下划线或短横线。同一用户和 Context 的不同键名共享一个分区。更换任一维度得到独立分区。重用完全相同的用户名、Context 和键名会报冲突。管理员仅管理本分区。签发普通客户端时在 create 命令最后加 --role writer 或 --role reader。writer 可写入、上传和聊天，删除与遗忘需要 memory:forget，替换文件还需 memory:write，维护需要 admin。reader 可搜索及读取原文。三档均可签发自身权限以内的新键。撤销单个键不会撤销它此前签发的其他键。
 
 ```bash
 api="$SURREAL_MEMORY_URL/api/v1/$SURREAL_MEMORY_CONTEXT_ID"
@@ -67,7 +67,7 @@ Python 安装 surrealdb[memory] 后按 [sdk_smoke.py](sdk_smoke.py) 的 connect(
 
 ## 数据库和模型
 
-开箱使用 SQLite。若需 SurrealDB 图查询，先在持久化的专用 4.x 实例执行 [schema.surql](schema.surql)，再填写 .env 的 SURREALDB_URL、SURREALDB_USER、SURREALDB_PASS、SURREALDB_NS 和 SURREALDB_DB，重建服务。URL 为容器可访问的 HTTP 根地址。不要把内存实例当作长期存储。SQLite 保存身份，SurrealDB 保存版本化分区和事务内同步的图投影。可信管理员可用 schema 末尾的查询遍历关系。直接访问数据库可看到所有用户和历史值。检索在应用内执行，单分区整体读取和写回，大文件与大量记录会受到数据库请求大小及内存限制，建议单副本运行。并发版本冲突返回 409，重新读取后重试。
+开箱使用 SQLite。若需 SurrealDB 图查询，先在持久化的专用 4.x 实例执行 [schema.surql](schema.surql)，再填写 .env 的 SURREALDB_URL、SURREALDB_USER、SURREALDB_PASS、SURREALDB_NS 和 SURREALDB_DB，重建服务。URL 为容器可访问的 HTTP 根地址。不要把内存实例当作长期存储。配置 SURREALDB_URL 后，SurrealDB 统一保存账号、凭证、授权、会话、记忆分区和图投影，服务运行不再读写 SQLite。浏览器密钥解密仍需卷中的 memory.db.fernet。升级前按下方迁移说明处理原有账号。可信管理员可用 schema 末尾的查询遍历关系。直接访问数据库可看到所有用户和历史值。检索在应用内执行，单分区整体读取和写回，大文件与大量记录会受到数据库请求大小及内存限制，建议单副本运行。并发版本冲突返回 409，重新读取后重试。
 
 默认离线运行，中英文规则抽取、BM25、词频余弦和一跳图召回。配置 MEMORY_MODEL_URL（含 /v1）、MEMORY_MODEL_KEY 和 MEMORY_MODEL 启用兼容 Chat Completions 的事实抽取、反思与回答。配置 MEMORY_EMBED_MODEL 启用 embeddings，查询时会把候选文本和查询发送给该服务。无模型时回答是带来源的摘录。MEMORY_JUDGE_PATTERN 启用单条文本写入的正则审核。
 
@@ -78,7 +78,7 @@ Python 安装 surrealdb[memory] 后按 [sdk_smoke.py](sdk_smoke.py) 的 connect(
 | 记忆与检索 | 支持 facts、批量、会话、query、context、chat、lookup、实体历史和邻域。评分和冲突规则独立实现，未复现四层路由、重排序、完整时态和推理策略。SSE 在生成完成后分帧。 |
 | 文档 | 异步分块、抽取、关键词、原文、查询和替换。关键词使用文本匹配，hybrid_graph 回退到 hybrid。队列按用户轮询，单进程串行处理。 |
 | 维护 | 支持追踪、审核、遗忘、过期和衰减等操作。审计仅覆盖部分成功请求。清除按词匹配并清空该分区追踪，不保证清除所有语义相关数据及备份。先用 dryRun。 |
-| 权限 | 用户分区和三档角色。未实现跨主体委托、任意路径授权、Cloud 控制台或 gRPC。细粒度授权会拒绝。幂等缓存针对数据接口，密钥管理除外，删除时会失效。 |
+| 权限 | 用户分区、三档角色与 OAuth/API Key 权限。未实现跨主体委托、任意路径授权、Cloud 控制台或 gRPC。按路径的细粒度授权会拒绝。幂等缓存针对数据接口，密钥管理除外，删除时会失效。 |
 | 测试边界 | 覆盖本地 HTTP、MCP、官方 Python SDK 常用操作和 SurrealDB 存储。未验证在线模型、全部官方客户端及逐字段一致性。 |
 
 ```bash
@@ -88,3 +88,24 @@ uv run --with 'surrealdb[memory]' python sdk_smoke.py
 ```
 
 SurrealDB 测试需独立空测试库，先执行 schema.surql 并导出 TEST_SURREALDB_URL 和 SURREALDB_USER、SURREALDB_PASS。测试会写入随机隔离分区。无 Docker 时可用 uv run python auth.py create alice my_project laptop 和 uv run uvicorn service:app --port 18120，本地默认文件为 memory.db。
+
+## OAuth 授权与撤销
+
+在「访问管理」中切换 API 密钥和已授权应用。浏览器账号使用 default Context。轮换密钥时可更改权限。应用只能收窄已获权限，增加权限需重新走授权流程。撤销应用后其旧访问令牌和刷新令牌无法发起新请求，独立 API Key 不受影响。同一账号对同一客户端和资源再次同意会覆盖原授权。
+
+- 默认服务来源为 `http://127.0.0.1:18120`。外部部署设置 `OCM_PUBLIC_URL=https://memory.example.org`，不带路径，同时设置 `MEMORY_SECURE_COOKIE=1`。使用 HTTPS 代理，转发 /.well-known/、/oauth/、/account/、/ui/、/、/mcp 和 /api/v1/，并限制注册请求速率。
+- 支持公共客户端动态注册 POST /oauth/register，提供 client_name、redirect_uris 和 token_endpoint_auth_method=none。回调地址须为 HTTPS 或回环 HTTP。应用名称由客户端声明，授权前核对回调地址。
+- 从 /.well-known/oauth-authorization-server 发现端点。授权码流程使用 S256 PKCE 和一次性 state。请求授权、换码和刷新时使用同一个 resource（服务来源加 /mcp 或 /api/v1）。授权码有效 90 秒，访问令牌最长一小时，授权最长 30 天，刷新时替换令牌。授权和令牌不跨资源通用。
+- memory:read 必选，memory:write 用于写入、上传和持久化反思，memory:forget 用于遗忘和删除。管理权限不能通过 OAuth 获取。API Key 与 OAuth 共用权限检查，API Key 可通过 POST /keys 的 scopes 数组进一步限定。
+
+## 从 SQLite 迁移到独立 SurrealDB 4.x
+
+先停止所有写入并备份。准备空的目标库，执行 schema.surql。配置 SURREALDB_URL、SURREALDB_USER、SURREALDB_PASS、SURREALDB_NS、SURREALDB_DB 到进程环境，确保原密钥文件位于 MEMORY_DB 对应路径加 .fernet 的位置。以下命令在项目目录执行，按实际路径替换。
+
+```sh
+export MEMORY_DB=/data/memory.db
+uv run python migration.py --source "$MEMORY_DB"
+uv run python migration.py --source "$MEMORY_DB" --apply
+```
+
+预检只统计来源。应用时检查空目标、校验浏览器解密密钥，并读回比对。迁移期间勿启动服务，失败使用新的空目标重试。重启时保留同一套环境变量与解密密钥。回滚时停服，取消 SURREALDB_URL，再恢复原 SQLite 备份。切换后新增的写入需另行保留。若之前已经将记忆放在 SurrealDB 而身份仍在 SQLite，请先在隔离库验证并分别迁移，工具不合并已有目标。结构依据见 [设计说明](spec_agent_memory.md)。

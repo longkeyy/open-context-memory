@@ -2,13 +2,12 @@
 
 import argparse
 import hashlib
-import os
 import re
 import secrets
-import sqlite3
-from contextlib import contextmanager
 
 from fastapi import HTTPException
+from identity import Conflict
+from identity import connect as _connect
 
 from common import page
 
@@ -21,23 +20,37 @@ ROLES = {
 }
 
 
-@contextmanager
-def _connect(write=False):
-    db = sqlite3.connect(os.getenv("MEMORY_DB", "memory.db"), timeout=30)
-    try:
-        db.row_factory = sqlite3.Row
-        db.execute("""CREATE TABLE IF NOT EXISTS keys (
-            user_id TEXT NOT NULL, context_id TEXT NOT NULL, name TEXT NOT NULL,
-            digest TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
-            PRIMARY KEY(user_id, context_id, name))""")
-        db.execute("""CREATE TABLE IF NOT EXISTS principals (
-            user_id TEXT NOT NULL, context_id TEXT NOT NULL, role TEXT NOT NULL,
-            PRIMARY KEY(user_id, context_id))""")
-        with db:
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            yield db
-    finally:
-        db.close()
+MEMORY_SCOPES = frozenset((*WRITE, "memory:forget"))
+
+
+def permissions(role):
+    """Effective grants for either a legacy role or an already scoped credential."""
+    if isinstance(role, frozenset):
+        return role
+    return frozenset(ROLES[role])
+
+
+def scoped(value):
+    if (
+        not isinstance(value, list)
+        or "memory:read" not in value
+        or any(not isinstance(item, str) or item not in MEMORY_SCOPES for item in value)
+    ):
+        raise HTTPException(400, "请保留读取权限并选择有效的记忆权限")
+    return frozenset(value)
+
+
+def _from_db(role):
+    # The existing TEXT column accepts either a named role or a tagged scope set.
+    if role.startswith("scopes:"):
+        return scoped(role.removeprefix("scopes:").split())
+    return role
+
+
+def _describe(role):
+    if isinstance(role, frozenset):
+        return {"role": "custom", "scopes": sorted(role)}
+    return {"role": role}
 
 
 def _digest(token):
@@ -50,16 +63,17 @@ def _new_key(db, uid, ctx, name, role):
         for v in (uid, ctx, name)
     ):
         raise HTTPException(400, "Invalid user, context or key name")
-    if not isinstance(role, str) or role not in ROLES:
+    if isinstance(role, frozenset):
+        role = "scopes:" + " ".join(sorted(scoped(list(role))))
+    elif not isinstance(role, str) or role not in ROLES:
         raise HTTPException(400, "Invalid role")
     token = "sp-" + secrets.token_urlsafe(32)
-    db.execute("INSERT OR IGNORE INTO principals VALUES (?,?,'admin')", (uid, ctx))
+    partition = {"user_id": uid, "context_id": ctx}
     try:
-        db.execute(
-            "INSERT INTO keys VALUES (?,?,?,?,?)",
-            (uid, ctx, name, _digest(token), role),
-        )
-    except sqlite3.IntegrityError as exc:
+        if not db.get("principals", **partition):
+            db.insert("principals", **partition, role="admin")
+        db.insert("keys", **partition, name=name, digest=_digest(token), role=role)
+    except Conflict as exc:
         raise HTTPException(409, "Key unavailable") from exc
     return token
 
@@ -73,15 +87,22 @@ def resolve(token):
     if not isinstance(token, str) or not token.startswith("sp-"):
         raise HTTPException(401, "Unauthorized")
     with _connect() as db:
-        key = db.execute(
-            """SELECT k.user_id,k.context_id,k.name,k.role,p.role AS cap
-                           FROM keys k JOIN principals p USING(user_id,context_id)
-                           WHERE k.digest=?""",
-            (_digest(token),),
-        ).fetchone()
-    if not key:
-        raise HTTPException(401, "Unauthorized")
-    role = min((key["role"], key["cap"]), key=lambda r: len(ROLES[r]))
+        key = db.get("keys", digest=_digest(token))
+        if not key:
+            raise HTTPException(401, "Unauthorized")
+        principal = db.get(
+            "principals", user_id=key["user_id"], context_id=key["context_id"]
+        )
+        if not principal:
+            raise HTTPException(401, "Unauthorized")
+    cap = principal["role"]
+    role = _from_db(key["role"])
+    if isinstance(role, frozenset):
+        role = role & permissions(cap)
+        if not role:
+            raise HTTPException(403, "No effective permissions")
+    else:
+        role = min((role, cap), key=lambda r: len(ROLES[r]))
     return key["user_id"], key["context_id"], role, key["name"]
 
 
@@ -115,20 +136,15 @@ def _list(key, rows, p):
 
 def handle(identity, method, path, p):
     uid, ctx, role, name = identity
-    partition = (uid, ctx)
-    where = " WHERE user_id=? AND context_id=?"
+    partition = {"user_id": uid, "context_id": ctx}
     with _connect(method != "GET") as db:
-        principal = db.execute(
-            "SELECT role FROM principals" + where, partition
-        ).fetchone()
-        current = db.execute(
-            "SELECT role FROM keys" + where + " AND name=?", (*partition, name)
-        ).fetchone()
+        principal = db.get("principals", **partition)
+        current = db.get("keys", **partition, name=name)
         if (
             not principal
             or not current
             or any(
-                not set(ROLES[role]).issubset(ROLES[item["role"]])
+                not permissions(role).issubset(permissions(_from_db(item["role"])))
                 for item in (principal, current)
             )
         ):
@@ -146,65 +162,60 @@ def handle(identity, method, path, p):
                 "principalId": uid,
                 "contextId": ctx,
                 "keyName": name,
-                "role": role,
+                **_describe(role),
                 "principal": info,
                 "principalGrants": info["grants"],
-                "keyGrants": list(ROLES[current["role"]]),
-                "effectiveGrants": list(ROLES[role]),
+                "keyGrants": sorted(permissions(_from_db(current["role"]))),
+                "effectiveGrants": sorted(permissions(role)),
             }
         if path == "/keys" and method == "GET":
-            sql = "SELECT name,role FROM keys" + where
-            args = partition
-            if role != "admin":
-                sql += " AND name=?"
-                args = (*partition, name)
+            rows = db.find("keys", **partition) if role == "admin" else [current]
             return _list(
-                "keys", [dict(r) for r in db.execute(sql + " ORDER BY name", args)], p
+                "keys",
+                [
+                    {"name": r["name"], **_describe(_from_db(r["role"]))}
+                    for r in sorted(rows, key=lambda row: row["name"])
+                ],
+                p,
             )
         if path == "/keys" and method == "POST":
-            if set(p) - {"name", "role", "grants"} or ("role" in p and "grants" in p):
-                raise HTTPException(400, "Expected name and optional role or grants")
-            target = (
-                _role(_verbs(p["grants"])) if "grants" in p else p.get("role", role)
-            )
-            if (
-                not isinstance(target, str)
-                or target not in ROLES
-                or not set(ROLES[target]).issubset(ROLES[role])
-            ):
+            options = set(p) - {"name"}
+            if len(options) > 1 or not options <= {"role", "grants", "scopes"}:
+                raise HTTPException(
+                    400, "Expected name and optional role, grants or scopes"
+                )
+            target = role
+            if "scopes" in p:
+                target = scoped(p["scopes"])
+            elif "grants" in p:
+                target = _role(_verbs(p["grants"]))
+            elif "role" in p:
+                target = p["role"]
+                if not isinstance(target, str) or target not in ROLES:
+                    raise HTTPException(400, "Invalid role")
+            if not permissions(target) <= permissions(role):
                 raise HTTPException(400, "Key cannot widen access")
             token = _new_key(db, uid, ctx, p.get("name"), target)
-            return {"key": token, "name": p["name"], "role": target}
+            return {"key": token, "name": p["name"], **_describe(target)}
         key = re.fullmatch(r"/keys/([^/]+)(/rotate)?", path)
         if key and method == ("POST" if key[2] else "DELETE"):
             if role != "admin" and key[1] != name:
                 raise HTTPException(404, "Key not found")
-            args = (*partition, key[1])
+            fields = {**partition, "name": key[1]}
             if key[2]:
+                record = db.get("keys", **fields)
+                if not record:
+                    raise HTTPException(404, "Key not found")
                 token = "sp-" + secrets.token_urlsafe(32)
-                changed = db.execute(
-                    "UPDATE keys SET digest=?" + where + " AND name=?",
-                    (_digest(token), *args),
-                )
-                if (
-                    changed.rowcount
-                    and uid.startswith("web_")
-                    and (ctx, key[1]) == ("default", "browser")
-                ):
-                    from accounts import _cipher, _schema
+                db.put("keys", **{**record, "digest": _digest(token)})
+                if uid.startswith("web_") and (ctx, key[1]) == ("default", "browser"):
+                    from accounts import _save_key
 
-                    _schema(db)
-                    db.execute(
-                        "UPDATE web_accounts SET encrypted_key=? WHERE uid=?",
-                        (_cipher().encrypt(token.encode()), uid),
-                    )
-                result = {"key": token, "name": key[1]}
-            else:
-                changed = db.execute("DELETE FROM keys" + where + " AND name=?", args)
-                result = {"deleted": True}
-            if not changed.rowcount:
+                    _save_key(db, uid, token)
+                return {"key": token, "name": key[1]}
+            if not db.delete("keys", **fields):
                 raise HTTPException(404, "Key not found")
-            return result
+            return {"deleted": True}
         if path.startswith("/principals"):
             if role != "admin":
                 raise HTTPException(403, "Admin required")
@@ -219,9 +230,7 @@ def handle(identity, method, path, p):
                 updated = _role(
                     existing | verbs if method == "POST" else existing - verbs
                 )
-                db.execute(
-                    "UPDATE principals SET role=?" + where, (updated, *partition)
-                )
+                db.put("principals", **partition, role=updated)
                 return {"id": uid, "role": updated, "grants": list(ROLES[updated])}
     raise HTTPException(404, "Not found")
 
@@ -246,11 +255,10 @@ def main():
             parser.error(e.detail)
     else:
         with _connect(True) as db:
-            if not db.execute(
-                "UPDATE principals SET role='admin' WHERE user_id=? AND context_id=?",
-                (args.user_id, args.context_id),
-            ).rowcount:
+            partition = {"user_id": args.user_id, "context_id": args.context_id}
+            if not db.get("principals", **partition):
                 parser.error("Principal not found")
+            db.put("principals", **partition, role="admin")
 
 
 if __name__ == "__main__":

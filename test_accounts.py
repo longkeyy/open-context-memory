@@ -56,7 +56,8 @@ def test_account_lifecycle(client, tmp_path):
     )
     assert client.post("/account/login", json=DATA).json()["key"] == renewed
     with auth._connect(True) as db:
-        db.execute("UPDATE web_sessions SET expires=0")
+        for session in db.find("web_sessions"):
+            db.put("web_sessions", **{**session, "expires": 0})
     assert client.post("/account/rotate").status_code == 401
 
 
@@ -97,3 +98,25 @@ def test_external_rotation_and_revocation(client):
     client.post("/account/logout")
     assert client.post("/account/login", json=DATA).json()["key"] is None
     assert auth.resolve(client.post("/account/rotate").json()["key"]) == identity
+
+
+def test_rotate_scopes(client):
+    account = client.post("/account/register", json=DATA).json()
+    assert set(account["scopes"]) == set(auth.WRITE)
+    assert set(account["allowedScopes"]) == auth.MEMORY_SCOPES
+    for invalid in ([], ["memory:read", "grant:manage"], ["memory:write"], None):
+        assert (
+            client.post("/account/rotate", json={"scopes": invalid}).status_code == 400
+        )
+    assert client.get("/account/me").json()["key"] == account["key"]
+    wanted = ["memory:read", "memory:forget"]
+    new = client.post("/account/rotate", json={"scopes": wanted}).json()
+    assert auth.resolve(new["key"])[2] == set(wanted)
+    with pytest.raises(HTTPException):
+        auth.resolve(account["key"])
+    assert set(client.post("/account/rotate", json={}).json()["scopes"]) == set(wanted)
+    with auth._connect(True) as db:
+        for principal in db.find("principals"):
+            db.put("principals", **{**principal, "role": "reader"})
+    assert client.post("/account/rotate", json={"scopes": wanted}).status_code == 403
+    assert client.get("/account/me").json()["scopes"] == ["memory:read"]

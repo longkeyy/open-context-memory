@@ -17,6 +17,7 @@ import auth
 import documents
 import engine
 import jobs
+import oauth_service
 import store
 from common import clauses, page, visible
 from transport import make_mcp
@@ -172,6 +173,37 @@ def reservation(key):
             active.discard(key)
 
 
+class OAuthIdentity(tuple):
+    """Distinguish a client grant from a named user key, even with identical scopes."""
+
+
+def required_permissions(method, path, params):
+    root = path.split("/")[1]
+    if root in {"judgements", "derived", "lifecycle", "fsck", "scope-grants"} or (
+        root == "scopes" and method == "DELETE"
+    ):
+        return {"grant:manage"}
+    if method == "PUT":
+        return {"memory:write", "memory:forget"}
+    if method == "DELETE" or path in {"/forget", "/scopes/forget"}:
+        return {"memory:forget"}
+    if (
+        method == "GET"
+        or path
+        in {
+            "/query",
+            "/context",
+            "/lookup",
+            "/documents/query",
+            "/documents/keywords/search",
+        }
+        or (path == "/reflect" and not params.get("persist"))
+        or (root == "sessions" and path.endswith("/context"))
+    ):
+        return {"memory:read"}
+    return {"memory:write"}
+
+
 def dispatch(identity, method, path, p, idem=None):
     user, ctx, role, _name = identity
     if any(segment in ("", ".", "..") for segment in path.split("/")[1:]):
@@ -187,30 +219,21 @@ def dispatch(identity, method, path, p, idem=None):
         if field in p and type(p[field]) is not bool:
             raise HTTPException(400, "Expected boolean " + field)
     root = path.split("/")[1]
+    granted = auth.permissions(role)
     if root in ("keys", "me", "principals"):
+        if isinstance(identity, OAuthIdentity):
+            if path == "/me" and method == "GET":
+                return {
+                    "principalId": user,
+                    "contextId": ctx,
+                    "clientId": _name,
+                    "effectiveGrants": sorted(granted),
+                }
+            raise HTTPException(403, "OAuth cannot manage credentials")
         return auth.handle(identity, method, path, p)
-    read = method == "GET" or (
-        method == "POST"
-        and (
-            path
-            in (
-                "/query",
-                "/context",
-                "/lookup",
-                "/documents/query",
-                "/documents/keywords/search",
-            )
-            or (path == "/reflect" and not p.get("persist"))
-        )
-    )
-    admin = (
-        method == "DELETE"
-        or root in ("forget", "judgements", "derived", "lifecycle", "fsck")
-        or path == "/scopes/forget"
-        or method == "PUT"
-    )
-    if (admin and role != "admin") or (not read and role not in ("admin", "writer")):
-        raise HTTPException(403, "Forbidden")
+    missing = required_permissions(method, path, p) - granted
+    if missing:
+        raise HTTPException(403, "Missing permission: " + " ".join(sorted(missing)))
     p = {k: v for k, v in p.items() if not k.startswith("_")}
     if "scope" in p and "scopes" not in p:
         p["scopes"] = p.pop("scope")
@@ -244,7 +267,7 @@ def dispatch(identity, method, path, p, idem=None):
             raise HTTPException(400, "Malformed parameters") from None
         if method in ("DELETE", "PUT") or path in ("/forget", "/scopes/forget"):
             state["requests"] = {}
-        if p.get("purge") and not p.get("dryRun"):
+        if path == "/forget" and p.get("purge") and not p.get("dryRun"):
             state["traces"] = []
         if idem and isinstance(result, dict):
             state["requests"][idem] = [time.time() + 86400, digest, result]
@@ -259,7 +282,9 @@ class Gate:
         if (
             scope["type"] != "http"
             or scope["path"] in ("/", "/api/v1/health")
-            or scope["path"].startswith(("/account/", "/ui/"))
+            or scope["path"].startswith(
+                ("/account/", "/ui/", "/oauth/", "/.well-known/")
+            )
         ):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
@@ -267,7 +292,15 @@ class Gate:
             keys = headers.getlist("authorization")
             if len(keys) != 1 or not keys[0].lower().startswith("bearer "):
                 raise HTTPException(401, "Unauthorized")
-            identity = await run_in_threadpool(auth.resolve, keys[0][7:])
+            token = keys[0][7:]
+            if token.startswith("at-"):
+                identity = OAuthIdentity(
+                    await run_in_threadpool(
+                        oauth_service.resolve, token, Request(scope)
+                    )
+                )
+            else:
+                identity = await run_in_threadpool(auth.resolve, token)
             if scope["path"] != "/mcp" and scope["path"].split("/")[3:4] != [
                 identity[1]
             ]:
@@ -283,9 +316,14 @@ class Gate:
                 raise HTTPException(403, "Delegation disabled")
             scope["identity"] = identity
         except HTTPException as e:
-            return await JSONResponse({"message": e.detail}, e.status_code)(
-                scope, receive, send
+            headers = (
+                {"WWW-Authenticate": oauth_service.challenge(Request(scope))}
+                if e.status_code == 401
+                else {}
             )
+            return await JSONResponse(
+                {"message": e.detail}, e.status_code, headers=headers
+            )(scope, receive, send)
         await self.app(scope, receive, send)
 
 
@@ -301,6 +339,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(Gate)
 app.include_router(accounts.router)
+app.include_router(oauth_service.router)
 UI = Path(__file__).with_name("ui")
 
 
@@ -316,7 +355,16 @@ app.router.routes.append(Route("/mcp", mcp))
 
 @app.exception_handler(HTTPException)
 async def error(request, exc):
-    return JSONResponse({"message": exc.detail}, exc.status_code)
+    headers = dict(exc.headers or {})
+    if (
+        isinstance(request.scope.get("identity"), OAuthIdentity)
+        and exc.status_code == 403
+        and str(exc.detail).startswith("Missing permission: memory:")
+    ):
+        headers["WWW-Authenticate"] = oauth_service.challenge(
+            request, exc.detail.split(": ", 1)[1]
+        )
+    return JSONResponse({"message": exc.detail}, exc.status_code, headers=headers)
 
 
 @app.get("/")
@@ -327,6 +375,7 @@ async def index(request: Request):
             headers={
                 "Cache-Control": "no-store",
                 "Vary": "Accept",
+                "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             },
         )

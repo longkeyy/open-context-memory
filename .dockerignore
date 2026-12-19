@@ -11,6 +11,10 @@
 !store.py
 !transport.py
 !requirements.txt
+!identity.py
+!migration.py
+!schema.surql
+!oauth_service.py
 !accounts.py
 !ui/
 !ui/**

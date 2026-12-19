@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+<meta name="referrer" content="no-referrer">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Open Context Memory</title>
@@ -30,14 +31,44 @@
 </form>
 </section>
 <section id="dashboard" hidden>
-<h1>API 密钥</h1><p id="address"></p>
+<h1>访问管理</h1><p id="address"></p>
+<nav aria-label="访问管理">
+<button id="keys-tab" aria-pressed="true">API 密钥</button>
+<button id="apps-tab" aria-pressed="false">已授权应用</button>
+</nav>
+<div id="key-panel">
 <label for="key">API Key</label>
 <div class="field"><input id="key" type="password" readonly autocomplete="off"><button data-view="key"></button><button id="copy" aria-label="复制密钥"><i data-icon="copy"></i></button></div>
+<div class="row">密钥权限 <span id="key-scopes" class="chips"></span></div>
 <div class="row">Context ID <code id="context"></code></div>
 <div class="row">服务地址 <code id="url"></code></div>
 <button class="primary" id="rotate"><i data-icon="rotate"></i>轮换 API Key</button>
+</div>
+<div id="apps-panel" hidden>
+<div id="apps" aria-live="polite"></div>
+<button id="refresh">刷新列表</button>
+</div>
+</section>
+<section id="consent" hidden>
+<h1>授权应用访问</h1>
+<p id="consent-account"></p>
+<div id="consent-detail" hidden>
+<article>
+<h2 id="client-name" dir="auto"></h2>
+<small id="client-target"></small>
+<small id="client-resource"></small>
+</article>
+<fieldset id="consent-scopes"><legend>允许此应用执行以下操作</legend></fieldset>
+<p class="note">只授权你信任的应用。登录后可在「已授权应用」中调整或撤销权限。</p>
+<div class="actions"><button id="deny">拒绝</button><button id="allow" class="primary">允许访问</button></div>
+</div>
+<a id="home" href="/" hidden>返回访问管理</a>
 </section>
 <div id="message" role="status"></div>
 </main>
-<dialog id="dialog"><h2>轮换 API Key？</h2><p>旧密钥将立即失效。请将使用它的客户端更新为新密钥。</p><div><button id="cancel">取消</button><button id="accept">确认轮换</button></div></dialog>
+<dialog id="dialog" aria-labelledby="dialog-title">
+<h2 id="dialog-title"></h2><p id="dialog-copy"></p>
+<fieldset id="dialog-scopes"><legend>选择权限</legend></fieldset>
+<div class="actions"><button id="cancel" autofocus>取消</button><button id="accept"></button></div>
+</dialog>
 </body></html>

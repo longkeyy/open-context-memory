@@ -24,14 +24,26 @@ function message(text='',error=false) {
   el('message').textContent = text;
   el('message').className = error?'error':'';
 }
-let registering = true;
+const consent = new URLSearchParams(location.search).get('consent');
+let registering = consent===null;
+let accountState = null;
+let revision = 0;
 function screen(account=null) {
   el('access').hidden = !!account;
-  el('dashboard').hidden = el('logout').hidden = !account;
+  revision++;
+  accountState = account;
+  el('dialog').close();
+  el('logout').hidden = !account;
+  el('dashboard').hidden = !account || consent!==null;
+  el('consent').hidden = !account || consent===null;
+  el('consent-detail').hidden = el('home').hidden = true;
+  el('apps').replaceChildren();
+  tab(false);
+  chips(el('key-scopes'), account?.scopes || []);
   el('address').textContent = account?.email || '';
   el('context').textContent = account?.context || '';
   el('url').textContent = location.origin;
-  el('key').value = account?.key || '';
+  el('key').value = consent===null && account?.key || '';
   el('key').placeholder = '密钥已失效，请轮换';
   el('copy').disabled = !account?.key;
   el('password').value = el('confirm').value = '';
@@ -43,16 +55,17 @@ function screen(account=null) {
   el('password').autocomplete = registering?'new-password':'current-password';
   el('submit').querySelector('span').textContent = registering?'注册':'登录';
   message();
+  if (account && consent!==null) loadConsent(account);
 }
-async function request(action,body) {
+async function request(action,body,method=body?'POST':'GET') {
   const res = await fetch('/account/'+action,{
-    method:body?'POST':'GET', cache:'no-store',
+    method, cache:'no-store',
     headers:{'X-OCM':'1','Content-Type':'application/json'},
     body:JSON.stringify(body)
   });
   const data = await res.json();
   if (!res.ok) {
-    if (res.status===401 && action!=='login') screen();
+    if (res.status===401 && accountState) { registering=false; screen(); }
     throw Error(data.message || '请求失败，请重试');
   }
   return data;
@@ -89,9 +102,14 @@ el('form').onsubmit = event => {
   perform(registering?'register':'login',body);
 };
 el('logout').onclick = () => perform('logout',{});
-el('rotate').onclick = () => el('dialog').showModal();
+el('rotate').onclick = () => {
+  const available=accountState.allowedScopes || Object.keys(permissions);
+  const selected=accountState.scopes?.length ? accountState.scopes : ['memory:read','memory:write'];
+  confirmAction('轮换 API Key？','旧密钥将立即失效。请将使用它的客户端更新为新密钥。','确认轮换',available,selected,
+    scopes=>perform('rotate',{scopes}));
+};
 el('cancel').onclick = () => el('dialog').close();
-el('accept').onclick = () => { el('dialog').close(); perform('rotate',{}); };
+
 el('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(el('key').value);
@@ -106,3 +124,170 @@ window.addEventListener('pageshow',()=>request('me').then(screen).catch(e=>{
   screen();
   if(e.message!=='请先登录') message(e.message,true);
 }));
+
+const permissions = {
+  'memory:read':['读取','检索记忆、查看文档和上下文（必选）'],
+  'memory:write':['写入','保存新记忆和上传文档'],
+  'memory:forget':['删除','遗忘或永久删除记忆']
+};
+
+function node(tag, text, style) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  if (style) item.className = style;
+  return item;
+}
+
+function chips(container, scopes) {
+  container.replaceChildren();
+  for (const scope of scopes) {
+    if (!permissions[scope]) continue;
+    container.append(node('span', permissions[scope][0], scope==='memory:forget' ? 'danger' : ''));
+  }
+  if (!scopes.length) container.textContent='未启用';
+}
+
+function options(container, available, selected) {
+  container.querySelectorAll('label').forEach(label=>label.remove());
+  for (const [scope,[name,detail]] of Object.entries(permissions)) {
+    if (!available.includes(scope)) continue;
+    const label = node('label');
+    const input = node('input');
+    input.type = 'checkbox';
+    input.value = scope;
+    input.disabled = scope==='memory:read';
+    input.checked = input.disabled || selected.includes(scope);
+    const info = node('span',name+'记忆',scope==='memory:forget'?'danger':'');
+    info.append(node('small',detail));
+    label.append(input,info);
+    container.append(label);
+  }
+}
+
+function checked(id) {
+  return Array.from(el(id).querySelectorAll('input:checked'), input=>input.value);
+}
+
+function confirmAction(title, detail, action, available, selected, callback) {
+  el('dialog-title').textContent=title;
+  el('dialog-copy').textContent=detail;
+  el('dialog-scopes').hidden=!available;
+  options(el('dialog-scopes'),available || [],selected);
+  el('accept').textContent=action;
+  el('accept').classList.toggle('danger',!available);
+  el('accept').onclick=()=>{
+    el('dialog').close();
+    callback(checked('dialog-scopes'));
+  };
+  el('dialog').showModal();
+}
+
+function tab(apps) {
+  el('keys-tab').setAttribute('aria-pressed',String(!apps));
+  el('apps-tab').setAttribute('aria-pressed',String(apps));
+  el('key-panel').hidden=apps;
+  el('apps-panel').hidden=!apps;
+  message();
+  if (apps) {
+    reveal(document.querySelector('[data-view=key]'),false);
+    loadApps();
+  }
+}
+el('keys-tab').onclick=()=>tab(false);
+el('apps-tab').onclick=()=>tab(true);
+el('refresh').onclick=()=>loadApps();
+
+function application(app) {
+  const card=node('article');
+  const title=node('h2',app.name);
+  title.dir='auto';
+  const target=node('small','回调地址 '+app.redirectUri);
+  const date=new Date(app.createdAt).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'});
+  const badges=node('span','','chips');
+  chips(badges,app.scopes);
+  const actions=node('div','','actions');
+  if (app.scopes.length>1) {
+    const edit=node('button','调整权限','edit');
+    edit.onclick=()=>confirmAction('调整权限',app.name+' · 取消勾选即可缩小访问范围。增加权限需要重新授权。','保存权限',
+      app.scopes,app.scopes,scopes=>update(app,scopes));
+    actions.append(edit);
+  }
+  const revoke=node('button','撤销授权','danger revoke');
+  revoke.onclick=()=>confirmAction('撤销授权？',app.name+' 将立即失去访问权限，已保存的记忆会保留。','确认撤销',
+    null,[],()=>update(app,null));
+  actions.append(revoke);
+  card.append(title,target,node('small','访问资源 '+app.resource),node('small','授权时间 '+date),badges,actions);
+  return card;
+}
+
+async function loadApps(notice='') {
+  const current=++revision;
+  const list=el('apps');
+  list.replaceChildren(node('p','正在加载应用…'));
+  message(notice);
+  try {
+    const {apps}=await request('apps');
+    if (current!==revision) return;
+    list.replaceChildren(...apps.map(application));
+    if (!apps.length) {
+      const info=node('p','','empty');
+      info.append(node('strong','暂无已授权应用'),'通过 OAuth 连接的应用会显示在这里。');
+      list.append(info);
+    }
+  } catch (error) {
+    if (current===revision) list.replaceChildren(node('p','无法获取授权列表，请刷新重试。','empty'));
+    message(error.message,true);
+  }
+}
+
+async function update(app,scopes) {
+  const current=++revision;
+  el('apps-panel').inert=true;
+  try {
+    await request('apps/'+encodeURIComponent(app.id),scopes?{scopes}:undefined,scopes?'PUT':'DELETE');
+    if (current===revision) await loadApps(scopes?'权限已更新':'授权已撤销');
+  } catch (error) {
+    message(error.message,true);
+  } finally {
+    el('apps-panel').inert=false;
+  }
+}
+
+async function loadConsent(account) {
+  const current=revision;
+  el('consent-account').textContent=account.email;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(consent)) throw Error('无效的授权请求，请从应用重新连接');
+    const path='consent/'+consent;
+    const app=await request(path);
+    if (current!==revision) return;
+    el('client-name').textContent=app.name;
+    el('client-target').textContent='回调地址 '+app.redirectUri;
+    el('client-resource').textContent='访问资源 '+app.resource;
+    options(el('consent-scopes'),app.scopes,app.scopes.filter(s=>s!=='memory:forget'));
+    el('allow').onclick=()=>decide(path,true);
+    el('deny').onclick=()=>decide(path,false);
+    el('consent-detail').hidden=false;
+  } catch (error) {
+    el('home').hidden=false;
+    message(error.message,true);
+  }
+}
+
+async function decide(path,allow) {
+  el('consent').inert=true;
+  el('logout').disabled=true;
+  try {
+    const scopes=allow?checked('consent-scopes'):[];
+    const {redirect}=await request(path,{allow,scopes});
+    const target=new URL(redirect);
+    if (!['http:','https:'].includes(target.protocol)) throw Error('回调地址无效');
+    location.replace(target.href);
+  } catch (error) {
+    message(error.message,true);
+    el('home').hidden=false;
+  } finally {
+    el('consent').inert=false;
+    el('logout').disabled=false;
+  }
+}

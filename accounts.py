@@ -4,13 +4,13 @@ import hashlib
 import os
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from identity import Conflict
 
 import auth
 
@@ -35,7 +35,6 @@ router = APIRouter(prefix="/account", dependencies=[Depends(guard)])
 
 
 def _cipher():
-    # Called inside a SQLite write transaction, so the initial creation is serialized.
     path = Path(os.getenv("MEMORY_DB", "memory.db") + ".fernet")
     try:
         if not path.exists():
@@ -53,14 +52,6 @@ def _password(password, salt):
         return hashlib.scrypt(
             password.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024**2
         )
-
-
-def _schema(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS web_accounts (
-        email TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL,
-        salt BLOB NOT NULL, verifier BLOB NOT NULL, encrypted_key BLOB NOT NULL)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS web_sessions (
-        digest TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)""")
 
 
 def _cookie(request):
@@ -81,32 +72,53 @@ def _credentials(body):
     return email.strip().casefold(), password
 
 
+def _save_key(db, uid, key):
+    account = db.get("web_accounts", uid=uid)
+    if not account:
+        raise HTTPException(401, "账号不存在")
+    db.put(
+        "web_accounts", **{**account, "encrypted_key": _cipher().encrypt(key.encode())}
+    )
+
+
+def _browser_key(db, uid):
+    partition = {"user_id": uid, "context_id": CONTEXT}
+    principal = db.get("principals", **partition)
+    if not principal:
+        raise HTTPException(401, "账号不存在")
+    key = db.get("keys", **partition, name=NAME)
+    return key, auth.MEMORY_SCOPES & auth.permissions(principal["role"])
+
+
 def _details(db, uid):
-    row = db.execute(
-        """SELECT a.email,a.encrypted_key,k.digest FROM web_accounts a
-           LEFT JOIN keys k ON k.user_id=a.uid AND k.context_id=? AND k.name=?
-           WHERE a.uid=?""",
-        (CONTEXT, NAME, uid),
-    ).fetchone()
+    row = db.get("web_accounts", uid=uid)
+    if not row:
+        raise HTTPException(401, "账号不存在")
+    key, allowed = _browser_key(db, uid)
     try:
         token = _cipher().decrypt(row["encrypted_key"]).decode()
     except InvalidToken:
         raise HTTPException(503, "无法解密 API Key，请恢复原密钥文件") from None
-    if row["digest"] != auth._digest(token):
+    if not key or key["digest"] != auth._digest(token):
         token = None
-    return {"email": row["email"], "key": token, "context": CONTEXT}
+    scopes = auth.permissions(auth._from_db(key["role"])) & allowed if token else set()
+    return {
+        "email": row["email"],
+        "key": token,
+        "context": CONTEXT,
+        "scopes": sorted(scopes),
+        "allowedScopes": sorted(allowed),
+    }
 
 
 def _sign_in(db, uid, request, response):
     sid = secrets.token_urlsafe(32)
-    db.execute(
-        "DELETE FROM web_sessions WHERE digest=? OR expires<=?",
-        (_cookie(request), time.time()),
-    )
-    db.execute(
-        "INSERT INTO web_sessions VALUES (?,?,?)",
-        (auth._digest(sid), uid, int(time.time()) + TTL),
-    )
+    now = int(time.time())
+    db.delete("web_sessions", digest=_cookie(request))
+    for old in db.find("web_sessions", uid=uid):
+        if old["expires"] <= now:
+            db.delete("web_sessions", digest=old["digest"])
+    db.insert("web_sessions", digest=auth._digest(sid), uid=uid, expires=now + TTL)
     result = _details(db, uid)
     response.set_cookie(
         COOKIE,
@@ -130,14 +142,17 @@ def register(body: dict, request: Request, response: Response):
     verifier = _password(password, salt)
     uid = "web_" + secrets.token_hex(16)
     with auth._connect(True) as db:
-        _schema(db)
         key = auth._new_key(db, uid, CONTEXT, NAME, "writer")
         try:
-            db.execute(
-                "INSERT INTO web_accounts VALUES (?,?,?,?,?)",
-                (email, uid, salt, verifier, _cipher().encrypt(key.encode())),
+            db.insert(
+                "web_accounts",
+                email=email,
+                uid=uid,
+                salt=salt,
+                verifier=verifier,
+                encrypted_key=_cipher().encrypt(key.encode()),
             )
-        except sqlite3.IntegrityError:
+        except Conflict:
             raise HTTPException(409, "该邮箱已注册，请登录") from None
         return _sign_in(db, uid, request, response)
 
@@ -145,11 +160,8 @@ def register(body: dict, request: Request, response: Response):
 @router.post("/login")
 def login(body: dict, request: Request, response: Response):
     email, password = _credentials(body)
-    with auth._connect(True) as db:
-        _schema(db)
-        row = db.execute(
-            "SELECT * FROM web_accounts WHERE email=?", (email,)
-        ).fetchone()
+    with auth._connect() as db:
+        row = db.get("web_accounts", email=email)
     verifier = _password(password, row["salt"] if row else secrets.token_bytes(16))
     if not row or not secrets.compare_digest(verifier, row["verifier"]):
         raise HTTPException(401, "邮箱或密码错误")
@@ -158,42 +170,42 @@ def login(body: dict, request: Request, response: Response):
 
 
 def _uid(db, request):
-    _schema(db)
-    session = db.execute(
-        "SELECT uid FROM web_sessions WHERE digest=? AND expires>?",
-        (_cookie(request), time.time()),
-    ).fetchone()
-    if not session:
+    session = db.get("web_sessions", digest=_cookie(request))
+    if not session or session["expires"] <= time.time():
         raise HTTPException(401, "请先登录")
     return session["uid"]
 
 
 @router.get("/me")
 def me(request: Request):
-    with auth._connect(True) as db:
+    with auth._connect() as db:
         return _details(db, _uid(db, request))
 
 
 @router.post("/rotate")
-def rotate(request: Request):
+def rotate(request: Request, body: dict | None = None):
     with auth._connect(True) as db:
         uid = _uid(db, request)
-        db.execute(
-            "DELETE FROM keys WHERE user_id=? AND context_id=? AND name=?",
-            (uid, CONTEXT, NAME),
-        )
-        key = auth._new_key(db, uid, CONTEXT, NAME, "writer")
-        db.execute(
-            "UPDATE web_accounts SET encrypted_key=? WHERE uid=?",
-            (_cipher().encrypt(key.encode()), uid),
-        )
+        current, allowed = _browser_key(db, uid)
+        if body and set(body) != {"scopes"}:
+            raise HTTPException(400, "请使用 scopes 设置权限")
+        if body:
+            role = auth.scoped(body["scopes"])
+        else:
+            role = auth._from_db(current["role"] if current else "writer")
+            if not auth.permissions(role) <= allowed:
+                role = auth.permissions(role) & allowed
+        if not role or not auth.permissions(role) <= allowed:
+            raise HTTPException(403, "所选权限超出账号权限范围")
+        db.delete("keys", user_id=uid, context_id=CONTEXT, name=NAME)
+        key = auth._new_key(db, uid, CONTEXT, NAME, role)
+        _save_key(db, uid, key)
         return _details(db, uid)
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
     with auth._connect(True) as db:
-        _schema(db)
-        db.execute("DELETE FROM web_sessions WHERE digest=?", (_cookie(request),))
+        db.delete("web_sessions", digest=_cookie(request))
     response.delete_cookie(COOKIE, path="/account")
     return {"ok": True}
