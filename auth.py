@@ -186,6 +186,18 @@ def handle(identity, method, path, p):
                     "UPDATE keys SET digest=?" + where + " AND name=?",
                     (_digest(token), *args),
                 )
+                if (
+                    changed.rowcount
+                    and uid.startswith("web_")
+                    and (ctx, key[1]) == ("default", "browser")
+                ):
+                    from accounts import _cipher, _schema
+
+                    _schema(db)
+                    db.execute(
+                        "UPDATE web_accounts SET encrypted_key=? WHERE uid=?",
+                        (_cipher().encrypt(token.encode()), uid),
+                    )
                 result = {"key": token, "name": key[1]}
             else:
                 changed = db.execute("DELETE FROM keys" + where + " AND name=?", args)

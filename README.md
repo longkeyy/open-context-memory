@@ -2,6 +2,12 @@
 
 面向小规模自托管的 Agent Memory 兼容服务。使用 Python 3.12。REST 与 MCP 共享身份、会话、知识图和文件处理队列。设计及证据见 [spec](spec_agent_memory.md)。本项目独立实现，未获官方兼容认证。
 
+## 浏览器账号
+
+启动后打开 http://127.0.0.1:18120/ 。注册使用邮箱和两次密码，无邮件验证。邮箱仅作账号名。每个账号自动创建独立用户，Context 为 default，浏览器密钥为 writer。登录后可显示、复制或轮换密钥。轮换后旧密钥立即失效，其他独立密钥不变。浏览器会话持续 12 小时。
+
+开放服务即开放注册。浏览器账号的 API Key 另存加密副本以供再次查看。请保护并备份身份库和相邻的 memory.db.fernet 文件。使用 HTTPS 反向代理时设置 MEMORY_SECURE_COOKIE=1。根路径在浏览器中显示页面，普通 JSON 请求仍返回服务状态。
+
 ## Docker Quickstart
 
 只需要 Git 和带 Compose v2（支持 --wait）的 Docker。默认使用 SQLite 和离线检索。

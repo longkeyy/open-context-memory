@@ -4,13 +4,15 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+import accounts
 import auth
 import documents
 import engine
@@ -254,7 +256,11 @@ class Gate:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] in ("/", "/api/v1/health"):
+        if (
+            scope["type"] != "http"
+            or scope["path"] in ("/", "/api/v1/health")
+            or scope["path"].startswith(("/account/", "/ui/"))
+        ):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         try:
@@ -294,6 +300,17 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(Gate)
+app.include_router(accounts.router)
+UI = Path(__file__).with_name("ui")
+
+
+@app.get("/ui/{asset}")
+async def assets(asset: str):
+    if asset not in {"app.js", "style.css", "memory.svg"}:
+        raise HTTPException(404, "Unknown asset")
+    return FileResponse(UI / asset, headers={"Cache-Control": "no-cache"})
+
+
 app.router.routes.append(Route("/mcp", mcp))
 
 
@@ -303,7 +320,16 @@ async def error(request, exc):
 
 
 @app.get("/")
-async def index():
+async def index(request: Request):
+    if "text/html" in request.headers.get("accept", ""):
+        return FileResponse(
+            UI / "index.html",
+            headers={
+                "Cache-Control": "no-store",
+                "Vary": "Accept",
+                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            },
+        )
     return {
         "service": "Open Context Memory",
         "status": "ok",

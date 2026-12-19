@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Context Memory</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script defer src="/ui/app.js"></script>
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#8864ff" d="M1 20 16 12 31 20 16 29Z"/><path fill="#0b0618" d="M1 17 16 9 31 17 16 26Z"/><path fill="#a983ff" d="M1 15 16 7 31 15 16 24Z"/><path fill="#0b0618" d="M1 12 16 4 31 12 16 21Z"/><path fill="#d4c4ff" d="M1 10 16 2 31 10 16 18Z"/></svg>Open Context Memory</div>
+<button id="logout" hidden>退出登录</button>
+</header>
+<main>
+<div class="art" aria-hidden="true"></div>
+<section id="access" hidden>
+<h1 id="title">创建账号</h1>
+<p id="switchline"><span id="prompt">已有账号？</span> <button id="switch">立即登录</button></p>
+<form id="form">
+<label for="email">邮箱</label>
+<div class="field"><i data-icon="mail"></i><input type="email" id="email" autocomplete="email" placeholder="输入邮箱地址" required maxlength="254"></div>
+<label for="password">密码</label>
+<div class="field"><i data-icon="lock"></i><input id="password" type="password" autocomplete="new-password" placeholder="至少 8 位字符" minlength="8" maxlength="256" required><button type="button" data-view="password"></button></div>
+<div id="repeat">
+<label for="confirm">确认密码</label>
+<div class="field"><i data-icon="lock"></i><input id="confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" maxlength="256" required><button type="button" data-view="confirm"></button></div>
+</div>
+<button class="primary" id="submit"><span>注册</span><i data-icon="arrow"></i></button>
+</form>
+</section>
+<section id="dashboard" hidden>
+<h1>API 密钥</h1><p id="address"></p>
+<label for="key">API Key</label>
+<div class="field"><input id="key" type="password" readonly autocomplete="off"><button data-view="key"></button><button id="copy" aria-label="复制密钥"><i data-icon="copy"></i></button></div>
+<div class="row">Context ID <code id="context"></code></div>
+<div class="row">服务地址 <code id="url"></code></div>
+<button class="primary" id="rotate"><i data-icon="rotate"></i>轮换 API Key</button>
+</section>
+<div id="message" role="status"></div>
+</main>
+<dialog id="dialog"><h2>轮换 API Key？</h2><p>旧密钥将立即失效。请将使用它的客户端更新为新密钥。</p><div><button id="cancel">取消</button><button id="accept">确认轮换</button></div></dialog>
+</body></html>

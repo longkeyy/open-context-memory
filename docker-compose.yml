@@ -12,6 +12,7 @@ services:
       - SURREALDB_PASS
       - SURREALDB_NS
       - SURREALDB_DB
+      - MEMORY_SECURE_COOKIE
       - MEMORY_MODEL_URL
       - MEMORY_MODEL_KEY
       - MEMORY_MODEL

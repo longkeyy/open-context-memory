@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-360 -100 720 200" fill="none">
+<defs>
+<linearGradient id="side"><stop stop-color="#7d48ff"/><stop offset=".48" stop-color="#3d13af"/><stop offset=".5" stop-color="#995cff"/><stop offset="1" stop-color="#4415cf"/></linearGradient>
+<linearGradient id="face" x2="0.25" y2="1"><stop stop-color="#38136f"/><stop offset=".6" stop-color="#7433f4"/><stop offset="1" stop-color="#b781ff"/></linearGradient>
+<linearGradient id="wire"><stop stop-color="#ba8eff"/><stop offset=".48" stop-color="#6533ce"/><stop offset="1" stop-color="#381773" stop-opacity="0"/></linearGradient>
+<pattern id="grid" width="24" height="12" patternUnits="userSpaceOnUse"><path d="M0 0L24 12M24 0L0 12" stroke="#ebceff" stroke-opacity=".26" stroke-width=".6"/></pattern>
+<filter id="blur" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="5"/></filter>
+<path id="top" d="M-59 -4L-8 -30Q0 -34 8 -30L59 -4Q66 0 59 4L8 30Q0 34 -8 30L-59 4Q-66 0 -59 -4Z"/>
+<g id="slab">
+<path d="M-62.5 0V7Q-63 10 -59 12L-8 38Q0 42 8 38L59 12Q63 10 62.5 7V0Z" fill="url(#side)" stroke="#ab7fff"/>
+<use href="#top" fill="url(#face)" stroke="#e5caff" stroke-width="1.4"/>
+<use href="#top" fill="url(#grid)"/>
+<path d="M-56 6L-7 31Q0 34 7 31L56 6" stroke="#fff" stroke-width="2" filter="url(#blur)"/>
+</g>
+<g id="wires">
+<path stroke="url(#wire)" d="M55 2H142L180 -18H348M54 9H168L203 27H332M42 18H106L165 49H283M42 -9H115L182 -43H298M30 -20H85L158 -57H230M34 31H90L163 68H218M76 9H128L146 18H179"/>
+<g fill="#bc8bff"><circle cx="142" cy="2" r="2"/><circle cx="106" cy="18" r="2"/><circle cx="182" cy="-43" r="1.6"/><circle cx="203" cy="27" r="1.3"/><circle cx="85" cy="-20" r="1.8"/></g>
+</g>
+</defs>
+<use href="#wires"/><use href="#wires" transform="rotate(180)"/>
+<use href="#slab" y="23"/><use href="#slab" y="0"/><use href="#slab" y="-23"/>
+<path d="M-27 -23L0 -37L27 -23L0 -9Z" fill="#f7ebff" filter="url(#blur)"/>
+<path d="M-22 -23L0 -34L22 -23L0 -12Z" fill="#fff"/>
+</svg>

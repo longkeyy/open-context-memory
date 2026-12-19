@@ -1,0 +1,39 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#08080c;color:#f7f6ff;font:15px system-ui,"PingFang SC",sans-serif;color-scheme:dark;min-height:100svh;display:flex;flex-direction:column;position:relative;isolation:isolate}
+body:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse 60% 55% at 50% 8%,#29145270,transparent),radial-gradient(#9b81e11e .8px,transparent 1px) center top/23px 23px;mask-image:linear-gradient(black,transparent 75%)}
+header,.brand,.field,button,.row,i{display:flex;align-items:center}
+header{padding:25px clamp(20px,3vw,52px);justify-content:space-between}
+.brand{gap:10px;font-size:17px;font-weight:620;letter-spacing:-.55px}
+.brand svg{width:32px}
+main{margin:auto;position:relative;width:min(388px,100% - 44px);padding-bottom:clamp(44px,9vh,120px)}
+.art{height:clamp(122px,19vh,190px);width:min(100vw,800px);position:relative;left:50%;transform:translateX(-50%);background:url(memory.svg) center/auto 100% no-repeat,radial-gradient(ellipse closest-side,#7834fc69,transparent 95%);margin-bottom:5px}
+h1{text-align:center;font-size:31px;letter-spacing:-1px;margin:0;font-weight:650}
+p{color:#a3a0b2;text-align:center;line-height:1.6;margin:10px 0 32px;overflow-wrap:anywhere}
+button{border:none;background:transparent;color:#b294ff;cursor:pointer;font:inherit;justify-content:center;padding:0;gap:9px}
+button:hover{color:#ede0ff}
+#switch{display:inline;font-weight:550}
+label{display:block;font-weight:500;font-size:14px;margin:20px 0 9px;color:#dfddea}
+.field{border:1px solid #35333f;background:#121218;border-radius:11px;padding:0 15px;gap:12px;height:52px;color:#9995ab}
+.field:focus-within{border-color:#9265ff;box-shadow:0 0 0 3px #824aff24}
+.field button{height:44px;min-width:28px;color:inherit}
+.field button:hover{color:white}
+input{background:transparent;border:none;outline:none;color:#fff;font:inherit;flex:1;min-width:0;padding:0;height:100%}
+input::placeholder{color:#7d798d}
+i svg,button svg{width:19px;height:19px}
+.primary,#accept{color:white;background:linear-gradient(100deg,#7141ee,#914dff);box-shadow:inset 0 1px #ffffff40,0 6px 24px #722fff30;border-radius:11px;font-size:16px;font-weight:600}
+.primary{width:100%;margin-top:30px;height:52px}
+.primary:hover,#accept:hover{filter:brightness(1.13)}
+button:disabled{opacity:.6;cursor:wait}
+#message{text-align:center;margin-top:15px;min-height:20px;color:#c0a4ff;font-size:14px}
+#message.error{color:#ff909d}
+.row{justify-content:space-between;gap:18px;margin:22px 0;color:#aaa5bb;font-size:14px}
+code,#key{font:14px ui-monospace,monospace;color:#ddd3ff;overflow-wrap:anywhere}
+dialog{width:min(380px,92vw);border-radius:18px;border:1px solid #453a5c;padding:25px;background:#17141f;color:white}
+dialog::backdrop{background:#000b;backdrop-filter:blur(5px)}
+dialog p{text-align:left;margin-bottom:24px}
+dialog h2{font-size:21px;margin:0}
+dialog div{display:flex;gap:24px;justify-content:flex-end}
+#accept{font-size:14px;padding:11px 18px}
+@media(max-height:780px){.art{height:108px}header{padding-block:15px}main{padding-bottom:8px}p{margin-bottom:18px}}
+@media(max-width:460px){.brand{font-size:15px}.brand svg{width:26px}#logout{font-size:13px}input{font-size:16px}.art{max-height:156px}}
