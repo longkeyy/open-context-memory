@@ -2,7 +2,28 @@
 
 面向小规模自托管的 Agent Memory 兼容服务。使用 Python 3.12。REST 与 MCP 共享身份、会话、知识图和文件处理队列。设计及证据见 [spec](spec_agent_memory.md)。本项目独立实现，未获官方兼容认证。
 
-## 部署
+## Docker Quickstart
+
+只需要 Git 和带 Compose v2（支持 --wait）的 Docker。默认使用 SQLite 和离线检索。
+
+```bash
+git clone https://github.com/longkeyy/open-context-memory.git
+cd open-context-memory
+./quickstart.sh
+. ./.quickstart.env
+```
+
+出现 `Recall OK: The launch codename is Kingfisher.` 表示验证成功。首次启动会为 demo 用户的 quickstart Context 创建 writer 密钥，三个客户端变量保存在本机 .quickstart.env（权限 600，已忽略）。重复运行复用该密钥和示例记忆。修改监听地址后同步修改凭据文件中的 URL。若删除了卷或撤销了密钥，请移走旧凭据文件，并使用下方手动签发流程。停止用 `docker compose down`，再次启动用 `docker compose up -d --wait`。
+
+也可单独使用 Docker，以下与 Compose 二选一，数据卷独立。
+
+```bash
+docker build -t open-context-memory:local .
+docker run -d --name open-context-memory -p 127.0.0.1:18120:8080 -v open-context-data:/data open-context-memory:local
+docker exec open-context-memory python auth.py create alice my_project laptop --role writer
+```
+
+## 手动部署与自定义用户
 
 在本目录执行以下命令。默认监听本机 18120，先确认端口可用。远程客户端可通过 HTTPS 反向代理访问，代理需保留 Authorization，允许 /mcp 的 POST 与事件流。
 
