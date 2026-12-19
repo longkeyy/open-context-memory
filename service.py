@@ -254,7 +254,7 @@ class Gate:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] == "/api/v1/health":
+        if scope["type"] != "http" or scope["path"] in ("/", "/api/v1/health"):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         try:
@@ -300,6 +300,18 @@ app.router.routes.append(Route("/mcp", mcp))
 @app.exception_handler(HTTPException)
 async def error(request, exc):
     return JSONResponse({"message": exc.detail}, exc.status_code)
+
+
+@app.get("/")
+async def index():
+    return {
+        "service": "Open Context Memory",
+        "status": "ok",
+        "health": "/api/v1/health",
+        "rest": "/api/v1/{context_id}",
+        "mcp": "/mcp",
+        "authentication": "Bearer token",
+    }
 
 
 @app.get("/api/v1/health")
