@@ -1,0 +1,63 @@
+# Open Context Memory
+
+面向小规模自托管的 Agent Memory 兼容服务。使用 Python 3.12。REST 与 MCP 共享身份、会话、知识图和文件处理队列。设计及证据见 [spec](spec_agent_memory.md)。本项目独立实现，未获官方兼容认证。
+
+## 部署
+
+在本目录执行以下命令。默认监听本机 18120，先确认端口可用。远程客户端可通过 HTTPS 反向代理访问，代理需保留 Authorization，允许 /mcp 的 POST 与事件流。
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+curl -fsS http://127.0.0.1:18120/api/v1/health
+export SURREAL_MEMORY_URL=http://127.0.0.1:18120
+export SURREAL_MEMORY_CONTEXT_ID=my_project
+SURREAL_MEMORY_API_KEY="$(docker compose exec -T memory python auth.py create alice "$SURREAL_MEMORY_CONTEXT_ID" laptop)"
+export SURREAL_MEMORY_API_KEY
+```
+
+首次签发仅显示一次明文，请保存到密钥管理器。命令替换将其放入当前 shell。第二个用户可在独立终端把 alice 换成 bob。Context 可自定义，建议使用字母、数字、下划线或短横线。同一用户和 Context 的不同键名共享一个分区。更换任一维度得到独立分区。重用完全相同的用户名、Context 和键名会报冲突。管理员仅管理本分区。签发普通客户端时在 create 命令最后加 --role writer 或 --role reader。writer 可写入、上传和聊天，删除、替换、遗忘和维护需要 admin。reader 可搜索及读取原文。三档均可签发自身权限以内的新键。撤销单个键不会撤销它此前签发的其他键。
+
+```bash
+api="$SURREAL_MEMORY_URL/api/v1/$SURREAL_MEMORY_CONTEXT_ID"
+curl -fsS -H "Authorization: Bearer $SURREAL_MEMORY_API_KEY" "$api/me"
+curl -fsS -H "Authorization: Bearer $SURREAL_MEMORY_API_KEY" "$api/facts" --json '{"text":"Alice is the CTO.","infer":"full"}'
+curl -fsS -H "Authorization: Bearer $SURREAL_MEMORY_API_KEY" "$api/query" --json '{"query":"Alice"}'
+curl -fsS -H "Authorization: Bearer $SURREAL_MEMORY_API_KEY" -F file=@README.md "$api/documents"
+```
+
+POST /keys/{name}/rotate 返回新 key，旧键不能再发起请求。DELETE /keys/{name} 撤销。停机使用 docker compose down，保留 data 卷。升级前停机备份卷和外部数据库，回滚时恢复相同版本代码和对应快照。不要删除 data 卷，使用 SurrealDB 时密钥映射也在此卷。更改存储后端不会迁移旧记忆。
+
+## 客户端
+
+Python 安装 surrealdb[memory] 后按 [sdk_smoke.py](sdk_smoke.py) 的 connect() 使用三个变量。直接执行脚本会启动独立临时测试服务。MCP 使用 Streamable HTTP，URL 为 SURREAL_MEMORY_URL 后接 /mcp，Authorization 为 Bearer 加空格和 SURREAL_MEMORY_API_KEY。Context 由键确定，显式 context_id 必须匹配。若客户端不支持变量替换，请在客户端安全配置中填入实际值。示例适用于支持 env 插值的客户端。
+
+```json
+{"mcpServers":{"memory":{"type":"http","url":"${env:SURREAL_MEMORY_URL}/mcp","headers":{"Authorization":"Bearer ${env:SURREAL_MEMORY_API_KEY}"}}}}
+```
+
+工具包括 remember、recall、context、reflect、forget、upload、inspect。先 POST /scopes 提交 {"path":"org/team"}，写入带 scopes，读取带 lens。范围仅作分区内过滤，不能用于隔离互不信任的用户。文件通过 multipart 或 MCP bytes_base64 上传，支持 UTF-8 文本、HTML、PDF 文本层、DOCX、PPTX、ODT，最大 8 MiB。轮询 GET /documents/{id} 或 inspect 的 document: 加返回的 id，状态为 queued、ready 或 failed。失败可 PUT 替换。无 OCR。
+
+## 数据库和模型
+
+开箱使用 SQLite。若需 SurrealDB 图查询，先在持久化的专用 4.x 实例执行 [schema.surql](schema.surql)，再填写 .env 的 SURREALDB_URL、SURREALDB_USER、SURREALDB_PASS、SURREALDB_NS 和 SURREALDB_DB，重建服务。URL 为容器可访问的 HTTP 根地址。不要把内存实例当作长期存储。SQLite 保存身份，SurrealDB 保存版本化分区和事务内同步的图投影。可信管理员可用 schema 末尾的查询遍历关系。直接访问数据库可看到所有用户和历史值。检索在应用内执行，单分区整体读取和写回，大文件与大量记录会受到数据库请求大小及内存限制，建议单副本运行。并发版本冲突返回 409，重新读取后重试。
+
+默认离线运行，中英文规则抽取、BM25、词频余弦和一跳图召回。配置 MEMORY_MODEL_URL（含 /v1）、MEMORY_MODEL_KEY 和 MEMORY_MODEL 启用兼容 Chat Completions 的事实抽取、反思与回答。配置 MEMORY_EMBED_MODEL 启用 embeddings，查询时会把候选文本和查询发送给该服务。无模型时回答是带来源的摘录。MEMORY_JUDGE_PATTERN 启用单条文本写入的正则审核。
+
+## 兼容范围和验证
+
+| 范围 | 实现与差异 |
+|---|---|
+| 记忆与检索 | 支持 facts、批量、会话、query、context、chat、lookup、实体历史和邻域。评分和冲突规则独立实现，未复现四层路由、重排序、完整时态和推理策略。SSE 在生成完成后分帧。 |
+| 文档 | 异步分块、抽取、关键词、原文、查询和替换。关键词使用文本匹配，hybrid_graph 回退到 hybrid。队列按用户轮询，单进程串行处理。 |
+| 维护 | 支持追踪、审核、遗忘、过期和衰减等操作。审计仅覆盖部分成功请求。清除按词匹配并清空该分区追踪，不保证清除所有语义相关数据及备份。先用 dryRun。 |
+| 权限 | 用户分区和三档角色。未实现跨主体委托、任意路径授权、Cloud 控制台或 gRPC。细粒度授权会拒绝。幂等缓存针对数据接口，密钥管理除外，删除时会失效。 |
+| 测试边界 | 覆盖本地 HTTP、MCP、官方 Python SDK 常用操作和 SurrealDB 存储。未验证在线模型、全部官方客户端及逐字段一致性。 |
+
+```bash
+uv sync --frozen
+uv run pytest -q
+uv run --with 'surrealdb[memory]' python sdk_smoke.py
+```
+
+SurrealDB 测试需独立空测试库，先执行 schema.surql 并导出 TEST_SURREALDB_URL 和 SURREALDB_USER、SURREALDB_PASS。测试会写入随机隔离分区。无 Docker 时可用 uv run python auth.py create alice my_project laptop 和 uv run uvicorn service:app --port 18120，本地默认文件为 memory.db。

@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!auth.py
+!common.py
+!documents.py
+!engine.py
+!jobs.py
+!service.py
+!store.py
+!transport.py
+!requirements.txt

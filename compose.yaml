@@ -1,0 +1,26 @@
+services:
+  memory:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${MEMORY_BIND:-127.0.0.1}:${MEMORY_PORT:-18120}:8080"
+    volumes:
+      - data:/data
+    environment:
+      - SURREALDB_URL
+      - SURREALDB_USER
+      - SURREALDB_PASS
+      - SURREALDB_NS
+      - SURREALDB_DB
+      - MEMORY_MODEL_URL
+      - MEMORY_MODEL_KEY
+      - MEMORY_MODEL
+      - MEMORY_EMBED_MODEL
+      - MEMORY_JUDGE_PATTERN
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+volumes:
+  data:

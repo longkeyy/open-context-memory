@@ -1,0 +1,7 @@
+[project]
+name="open-context-memory"
+version="0.1.0"
+requires-python=">=3.11"
+dependencies=["fastapi>=0.115,<1","mcp>=1.20,<2","httpx","python-multipart","uvicorn","jsonschema","blake3","pypdf","defusedxml"]
+[dependency-groups]
+dev=["pytest","ruff"]
