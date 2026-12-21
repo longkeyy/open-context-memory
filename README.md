@@ -1,5 +1,7 @@
 # Open Context Memory
 
+[项目官网](https://open-context-memory.github.io/) · [GitHub 仓库](https://github.com/open-context-memory/open-context-memory)
+
 面向小规模自托管的 Agent Memory 兼容服务。使用 Python 3.12。REST 与 MCP 共享身份、会话、知识图和文件处理队列。设计及证据见 [spec](spec_agent_memory.md)。本项目独立实现，未获官方兼容认证。
 
 ## 浏览器账号
@@ -13,7 +15,7 @@
 只需要 Git 和带 Compose v2（支持 --wait）的 Docker。默认使用 SQLite 和离线检索。
 
 ```bash
-git clone https://github.com/longkeyy/open-context-memory.git
+git clone https://github.com/open-context-memory/open-context-memory.git
 cd open-context-memory
 ./quickstart.sh
 . ./.quickstart.env
