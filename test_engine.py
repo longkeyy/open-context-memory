@@ -76,3 +76,50 @@ def test_lens_and_batch():
             "/facts",
             {"text": "secret", "session_id": "s", "scope": "org/b"},
         )
+
+
+def test_model_prose_preserves_nested_values(monkeypatch):
+    import json
+
+    monkeypatch.setenv("MEMORY_MODEL", "test")
+    value = {"note": 'He said "}" then { and `code`', "tags": ["a", "b"]}
+    triple = {
+        "entity": {"name": "Alice", "type": "person"},
+        "key": "note",
+        "value": value,
+    }
+    payload = json.dumps({"triples": [triple]})
+    for raw in (
+        payload,
+        f"结果如下：{payload}。以上是提取结果。",
+        f'\ufeff[分析] {{"debug":true}}\n```JSON\n{payload}\n```\nDone',
+    ):
+        monkeypatch.setattr("engine.complete", lambda *_, response=raw: response)
+        result = handle({}, "POST", "/facts", {"text": "Alice noted something"})
+        assert result["extraction"]["attributes"][0]["value"] == value
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '示例 {"triples":[]} 实际结果 {"triples":[]}',
+        '{"triples":[],"triples":[]}',
+        '结果 {"triples": [',
+        '{"example":{"triples":[]}}',
+        '[{"triples":[]}]',
+        '[1,{"triples":[]}]',
+        '{"triples":null}',
+        '{"triples":[42]}',
+        None,
+        "无法提取",
+    ],
+)
+def test_invalid_model_response_never_stores_literal(monkeypatch, raw):
+    monkeypatch.setenv("MEMORY_MODEL", "test")
+    monkeypatch.setattr("engine.complete", lambda *_: raw)
+    state = {}
+    with pytest.raises(HTTPException) as error:
+        handle(state, "POST", "/facts", {"text": "should not be saved"})
+    assert error.value.status_code == 502
+    assert not state["rows"]
+    assert all(not s["turns"] for s in state["sessions"].values())
