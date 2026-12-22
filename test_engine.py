@@ -94,7 +94,7 @@ def test_model_prose_preserves_nested_values(monkeypatch):
         f"结果如下：{payload}。以上是提取结果。",
         f'\ufeff[分析] {{"debug":true}}\n```JSON\n{payload}\n```\nDone',
     ):
-        monkeypatch.setattr("engine.complete", lambda *_, response=raw: response)
+        monkeypatch.setattr("engine.complete", lambda *_, response=raw, **kw: response)
         result = handle({}, "POST", "/facts", {"text": "Alice noted something"})
         assert result["extraction"]["attributes"][0]["value"] == value
 
@@ -116,7 +116,7 @@ def test_model_prose_preserves_nested_values(monkeypatch):
 )
 def test_invalid_model_response_never_stores_literal(monkeypatch, raw):
     monkeypatch.setenv("MEMORY_MODEL", "test")
-    monkeypatch.setattr("engine.complete", lambda *_: raw)
+    monkeypatch.setattr("engine.complete", lambda *_, **kw: raw)
     state = {}
     with pytest.raises(HTTPException) as error:
         handle(state, "POST", "/facts", {"text": "should not be saved"})
@@ -129,7 +129,7 @@ def test_local_repair_preserves_string_and_avoids_second_call(monkeypatch):
     monkeypatch.setenv("MEMORY_MODEL", "test")
     calls = []
 
-    def model(*args):
+    def model(*args, **kwargs):
         calls.append(args)
         return '说明 {"triples":[{"entity":{"type":"person","name":"Alice",},"key":"note","value":"line\n,} text",},]}'
 
@@ -148,7 +148,7 @@ def test_reextract_once_without_replaying_bad_content(monkeypatch, bad):
     monkeypatch.setenv("MEMORY_EXTRACTION_RETRIES", "1")
     calls = []
 
-    def model(system, text):
+    def model(system, text, **kwargs):
         calls.append((system, text))
         if len(calls) == 1:
             return bad
@@ -172,7 +172,7 @@ def test_bounded_retries(monkeypatch, limit, attempts, caplog):
     monkeypatch.setenv("MEMORY_EXTRACTION_RETRIES", limit)
     calls = []
 
-    def model(*args):
+    def model(*args, **kwargs):
         calls.append(args)
         return '{"triples":[{"entity":{"type":"person","name":"private-note"},"key":"role"}]}'
 

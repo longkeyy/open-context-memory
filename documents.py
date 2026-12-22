@@ -211,12 +211,18 @@ def process(doc):
     text = _extract(base64.b64decode(doc["raw"]), doc["filename"], doc["mimeType"])
     chunks = list(_chunks(text))
     pending = {"rows": []}
-    for chunk in chunks:
+    for position, chunk in enumerate(chunks):
         if chunk.strip():
             engine.ingest(
                 pending,
                 {
                     "_doc": doc["id"],
+                    "_source": {
+                        "kind": "document",
+                        "id": doc["id"],
+                        "chunk": position,
+                        "version": doc["version"],
+                    },
                     "text": chunk,
                     "observed_at": doc["observedAt"],
                     "scopes": doc["scopes"],

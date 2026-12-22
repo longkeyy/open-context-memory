@@ -34,6 +34,7 @@
 <h1>访问管理</h1><p id="address"></p>
 <nav aria-label="访问管理">
 <button id="keys-tab" aria-pressed="true">API 密钥</button>
+<button id="memories-tab" aria-pressed="false">我的记忆</button>
 <button id="apps-tab" aria-pressed="false">已授权应用</button>
 </nav>
 <div id="key-panel">
@@ -43,6 +44,28 @@
 <div class="row">Context ID <code id="context"></code></div>
 <div class="row">服务地址 <code id="url"></code></div>
 <button class="primary" id="rotate"><i data-icon="rotate"></i>轮换 API Key</button>
+</div>
+<div id="memories-panel" hidden>
+  <div class="memory-heading"><h1>我的记忆</h1><code id="memory-context"></code>
+    <button id="memory-refresh" aria-label="刷新记忆"><i data-icon="rotate"></i>刷新</button>
+  </div>
+  <div class="field" id="memory-search-field">
+    <i data-icon="search"></i>
+    <input id="memory-search" type="search" aria-label="搜索记忆" placeholder="搜索记忆、实体或来源…" maxlength="256" autocomplete="off">
+  </div>
+  <div class="memory-controls">
+    <div id="memory-filters" role="group" aria-label="按类型筛选"></div>
+    <small id="memory-count" role="status"></small>
+  </div>
+  <div id="memory-status" role="status"></div>
+  <button id="memory-back">← 返回记忆列表</button>
+  <div class="memory-grid">
+    <aside aria-label="记忆列表">
+      <div id="memory-list"></div>
+      <button id="memory-more" hidden>加载更多</button>
+    </aside>
+    <article id="memory-detail" aria-label="记忆详情" tabindex="-1" hidden></article>
+  </div>
 </div>
 <div id="apps-panel" hidden>
 <div id="apps" aria-live="polite"></div>

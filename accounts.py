@@ -10,9 +10,9 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from identity import Conflict
 
 import auth
+from identity import Conflict
 
 COOKIE = "ocm_session"
 TTL = 12 * 3600

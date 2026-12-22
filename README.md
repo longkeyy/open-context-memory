@@ -10,6 +10,24 @@
 
 开放服务即开放注册。浏览器账号的 API Key 另存加密副本以供再次查看。请保护并备份身份库和相邻的 memory.db.fernet 文件。使用 HTTPS 反向代理时设置 MEMORY_SECURE_COOKIE=1。根路径在浏览器中显示页面，普通 JSON 请求仍返回服务状态。
 
+## 我的记忆
+
+登录后打开「我的记忆」，按内容、来源或实体搜索，点选属性、关系、事件、原文、实体或待确认记录。网页账号按主体权限访问自己的 default 分区，独立 API Key 的权限与网页会话分开。删除是软删除，相关旧版本和有明确依赖的派生记录也会退出当前检索。会话和文档原件仍保留。新上传文档可定位到提取片段，旧记录缺少定位信息时仅显示来源。见 [设计文档](docs/memory-browser.md)。
+
+### 本机 Ollama
+
+确保 Ollama 已运行并已有对应模型。启动应用前设置以下环境变量，关闭已有模型网关的密钥。Docker Desktop 连接宿主机时将 127.0.0.1 替换为 host.docker.internal。
+
+```bash
+export MEMORY_PROVIDER=ollama
+export MEMORY_MODEL_URL=http://127.0.0.1:11434/v1
+export MEMORY_MODEL=qwen3.5:2b
+export MEMORY_EMBED_MODEL=bge-m3
+unset MEMORY_MODEL_KEY
+```
+
+抽取请求使用 JSON 模式，聊天请求保持文本。浏览、筛选、删除无需模型在线。当前向量检索按请求计算候选向量。
+
 ## Docker Quickstart
 
 只需要 Git 和带 Compose v2（支持 --wait）的 Docker。默认使用 SQLite 和离线检索。

@@ -65,23 +65,45 @@ def provider(route, **payload):
             if os.getenv("MEMORY_MODEL_KEY")
             else {}
         )
-        response = httpx.post(url, headers=headers, json=payload, timeout=60)
+        response = httpx.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=60,
+            trust_env=os.getenv("MEMORY_PROVIDER") != "ollama",
+        )
         response.raise_for_status()
         result = response.json()
         if route == "embeddings":
-            return [
-                r["embedding"] for r in sorted(result["data"], key=lambda r: r["index"])
-            ]
+            items = sorted(result["data"], key=lambda r: r["index"])
+            if [r["index"] for r in items] != list(range(len(payload["input"]))):
+                raise ValueError("Embedding index mismatch")
+            vectors = [r["embedding"] for r in items]
+            if any(
+                not isinstance(v, list)
+                or not v
+                or len(v) != len(vectors[0])
+                or not all(math.isfinite(x) for x in v)
+                for v in vectors
+            ):
+                raise ValueError("Invalid embedding")
+            return vectors
         return result["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
         raise HTTPException(502, "Model provider failed") from None
 
 
-def complete(system, text):
+def complete(system, text, *, extraction=False):
+    options = {}
+    if os.getenv("MEMORY_PROVIDER") == "ollama":
+        options["reasoning_effort"] = "none"
+        if extraction:
+            options["response_format"] = {"type": "json_object"}
     return provider(
         "chat/completions",
         model=os.environ["MEMORY_MODEL"],
         temperature=0,
+        **options,
         messages=[
             {"role": "system", "content": system},
             {"role": "user", "content": text},
@@ -170,7 +192,7 @@ def _model_extract(text):
         retries = 1
     prompt = _PROMPT
     for attempt in range(retries + 1):
-        raw = complete(prompt, text)
+        raw = complete(prompt, text, extraction=True)
         try:
             triples = _extracted_triples(raw)
             json.dumps(triples, ensure_ascii=False, allow_nan=False).encode()
@@ -1087,7 +1109,10 @@ def handle(state, method, path, p):
             (
                 x
                 for x in records
-                if x["id"] == parts[1] and x["kind"] == "uncertainty" and eligible(x, p)
+                if x["id"] == parts[1]
+                and x["kind"] == "uncertainty"
+                and not x.get("forgottenAt")
+                and eligible(x, p)
             ),
             None,
         )

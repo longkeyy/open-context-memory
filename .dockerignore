@@ -11,6 +11,7 @@
 !store.py
 !transport.py
 !requirements.txt
+!memory_browser.py
 !identity.py
 !migration.py
 !schema.surql

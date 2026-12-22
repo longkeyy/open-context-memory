@@ -17,6 +17,7 @@ import auth
 import documents
 import engine
 import jobs
+import memory_browser
 import oauth_service
 import store
 from common import clauses, page, visible
@@ -339,6 +340,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(Gate)
 app.include_router(accounts.router)
+app.include_router(memory_browser.router)
 app.include_router(oauth_service.router)
 UI = Path(__file__).with_name("ui")
 

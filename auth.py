@@ -6,10 +6,10 @@ import re
 import secrets
 
 from fastapi import HTTPException
-from identity import Conflict
-from identity import connect as _connect
 
 from common import page
+from identity import Conflict
+from identity import connect as _connect
 
 READ = ("memory:read",)
 WRITE = (*READ, "memory:write")
