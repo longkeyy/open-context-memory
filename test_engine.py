@@ -123,3 +123,61 @@ def test_invalid_model_response_never_stores_literal(monkeypatch, raw):
     assert error.value.status_code == 502
     assert not state["rows"]
     assert all(not s["turns"] for s in state["sessions"].values())
+
+
+def test_local_repair_preserves_string_and_avoids_second_call(monkeypatch):
+    monkeypatch.setenv("MEMORY_MODEL", "test")
+    calls = []
+
+    def model(*args):
+        calls.append(args)
+        return '说明 {"triples":[{"entity":{"type":"person","name":"Alice",},"key":"note","value":"line\n,} text",},]}'
+
+    monkeypatch.setattr("engine.complete", model)
+    result = handle({}, "POST", "/facts", {"infer": "preview", "text": "example"})
+    assert result["preview"]["attributes"][0]["value"] == "line\n,} text"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ['{"triples":[', '{"triples":[{"entity":{"name":"Alice"},"key":"age","value":1}]}'],
+)
+def test_reextract_once_without_replaying_bad_content(monkeypatch, bad):
+    monkeypatch.setenv("MEMORY_MODEL", "test")
+    monkeypatch.setenv("MEMORY_EXTRACTION_RETRIES", "1")
+    calls = []
+
+    def model(system, text):
+        calls.append((system, text))
+        if len(calls) == 1:
+            return bad
+        return '{"triples":[{"entity":{"type":"person","name":"Alice"},"key":"role","value":"CEO"}]}'
+
+    monkeypatch.setattr("engine.complete", model)
+    state = {}
+    handle(state, "POST", "/facts", {"text": "Alice is CEO"})
+    assert len(calls) == 2 and calls[0][1] == calls[1][1]
+    assert (
+        "Previous validation failed" in calls[1][0]
+        and bad not in calls[1][0].split("Previous validation failed")[1]
+    )
+    assert len(next(iter(state["sessions"].values()))["turns"]) == 1
+    assert [r["value"] for r in state["rows"] if r["kind"] == "attribute"] == ["CEO"]
+
+
+@pytest.mark.parametrize("limit,attempts", [("0", 1), ("10", 3)])
+def test_bounded_retries(monkeypatch, limit, attempts, caplog):
+    monkeypatch.setenv("MEMORY_MODEL", "test")
+    monkeypatch.setenv("MEMORY_EXTRACTION_RETRIES", limit)
+    calls = []
+
+    def model(*args):
+        calls.append(args)
+        return '{"triples":[{"entity":{"type":"person","name":"private-note"},"key":"role"}]}'
+
+    monkeypatch.setattr("engine.complete", model)
+    with pytest.raises(HTTPException) as error:
+        handle({}, "POST", "/facts", {"text": "private-note"})
+    assert error.value.status_code == 502
+    assert len(calls) == attempts and "private-note" not in caplog.text

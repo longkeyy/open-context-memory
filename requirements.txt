@@ -352,6 +352,7 @@ pydantic==2.14.4 \
     # via
     #   fastapi
     #   mcp
+    #   open-context-memory
     #   pydantic-settings
 pydantic-core==2.50.5 \
     --hash=sha256:004c784d4642bd1112a9fa9a022543aa17793fd32004f7e903ee97df2086bad4 \
